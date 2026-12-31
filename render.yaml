@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: vprint-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./render_backend/Dockerfile
+    dockerContext: ./render_backend
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: MAX_UPLOAD_MB
+        value: "150"
+      - key: MAX_SLIDES
+        value: "100"
+      - key: RENDER_DPI
+        value: "192"
+      - key: MAX_CONCURRENT_JOBS
+        value: "2"
+      - key: JOB_TTL_SECONDS
+        value: "900"
