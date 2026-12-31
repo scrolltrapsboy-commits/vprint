@@ -94,7 +94,7 @@ function printNotice(message,kind='info'){
   }
   window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message,kind}}));
 }
-async function order(){
+async async function order(){
   if(payInFlight||printJobState.running)return;
   if(!S.files.length&&!S.file)return printNotice('Upload a document first.','error');
   if(!gt())return printNotice('Add pages to the preview first.','error');
@@ -137,6 +137,7 @@ async function runFullPrintWorkflow(){
   let faces;
   try{
     updatePrintProgressUI('Generating print sheets…',0,1,10);
+    printNotice('Generating print sheets…','working');
     faces=await buildAllPrintSheets((done,total)=>{
       updatePrintProgressUI('Generating print sheets…',0,total,10+Math.round((done/Math.max(1,total))*20));
     });
@@ -150,10 +151,12 @@ async function runFullPrintWorkflow(){
 
   const totalPasses=faces.length; // every generated face gets its own animated pass
   updatePrintProgressUI('Building print queue…',0,totalPasses,32);
+  printNotice('Preparing the print queue…','working');
   await sleep(200);
   if(printAbort)return finishPrintJob(false);
 
   updatePrintProgressUI('Preparing printer…',0,totalPasses,40);
+  printNotice('Preparing printer animation and print sheets…','working');
   await showAndFramePrinter();
   if(printAbort)return finishPrintJob(false);
 
@@ -161,6 +164,7 @@ async function runFullPrintWorkflow(){
     if(printAbort)return finishPrintJob(false);
     updatePrintProgressUI('Printing sheet '+(i+1)+' of '+totalPasses,i+1,totalPasses,
       40+Math.round(((i+1)/totalPasses)*50));
+    printNotice('Preparing sheet '+(i+1)+' of '+totalPasses+'…','working');
     emitJob('sheetStart',i+1,totalPasses,faces[i]);
     await setActiveJobSheetImage(faces[i]);        // landing printer shows THIS exact sheet
     await animateGlbPrinterForSheet(i+1,totalPasses);
@@ -245,7 +249,7 @@ function finishPrintJob(success){
   emitJob('jobComplete');
   const total=getChargeableSheets();
   updatePrintProgressUI('Print completed successfully',total,total,100);
-  printNotice('Print sheets are ready. Opening your device print dialog now; physical completion must be confirmed by the printer.','success');
+  printNotice('Print sheets are ready. Opening the browser print dialog; this does not confirm that the physical printer has finished.','working');
   setTimeout(()=>{
     document.getElementById('printProgress')?.classList.remove('on');
     window.print();
