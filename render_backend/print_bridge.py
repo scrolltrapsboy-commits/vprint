@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -67,7 +68,7 @@ def register_device():
         return jsonify(error="Invalid registration key."), 401
     body = request.get_json(silent=True) or {}
     device_id = str(uuid.uuid4())
-    token = uuid.token_urlsafe(36)
+    token = secrets.token_urlsafe(36)
     with _lock:
         _devices[device_id] = {
             "id": device_id, "name": str(body.get("name", "V PRINT tablet"))[:100],
