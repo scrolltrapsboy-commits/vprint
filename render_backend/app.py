@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import fitz
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
@@ -23,6 +23,7 @@ MAX_SLIDES = int(os.getenv("MAX_SLIDES", "100"))
 RENDER_DPI = int(os.getenv("RENDER_DPI", "192"))
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 ALLOWED_EXTENSIONS = {".ppt", ".pptx"}
+FRONTEND_ROOT = Path(os.getenv("FRONTEND_ROOT", "/app/frontend"))
 TEMP_ROOT = Path(os.getenv("TEMP_DIR", "/tmp/vprint-jobs"))
 TEMP_ROOT.mkdir(parents=True, exist_ok=True)
 
@@ -149,8 +150,13 @@ def _convert(job_id: str) -> None:
 
 @app.get("/")
 def index():
-    return jsonify({"service": "V PRINT Render Backend", "version": APP_VERSION,
-                    "health": "/health", "docs": "See backend README"})
+    return send_from_directory(FRONTEND_ROOT, "index.html")
+
+
+@app.get("/<path:filename>")
+def frontend_assets(filename: str):
+    # Keep API routes above this catch-all; serve only files bundled with the frontend.
+    return send_from_directory(FRONTEND_ROOT, filename)
 
 
 @app.get("/health")
