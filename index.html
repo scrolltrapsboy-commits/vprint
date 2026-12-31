@@ -274,6 +274,10 @@ body::-webkit-scrollbar{display:none}
 .lbf{height:100%;width:0;border-radius:3px;background:linear-gradient(90deg,#3b82f6,#8b5cf6);transition:width .22s}
 .lbl{font-size:11px;color:#94a3b8;margin-top:4px;text-align:right}
 
+.print-status-notice{margin:0 1.4rem 1rem;padding:11px 13px;border-radius:10px;background:rgba(15,23,42,.06);color:#334155;font-size:12px;line-height:1.45}
+.print-status-notice[data-state="working"]{background:#eff6ff;color:#1d4ed8}
+.print-status-notice[data-state="success"]{background:#ecfdf5;color:#047857}
+.print-status-notice[data-state="error"]{background:#fef2f2;color:#b91c1c}
 /* Payment */
 .pr{display:flex;gap:9px;margin:0 1.4rem 1.1rem}
 .po{flex:1;border:1.5px solid rgba(255,255,255,.42);border-radius:11px;background:rgba(255,255,255,.52);cursor:pointer;
@@ -4611,10 +4615,11 @@ body.has-file .selected-strip{display:flex;flex-direction:column;}
           <div class="ci" style="background:#fff7ed">🖨️</div>
           <div><div class="ct">Send to Printer</div><div class="cs">Review your total, then print</div></div>
         </div>
-        <button class="pbtn" onclick="order()" id="printBtn">
+        <div id="printStatusNotice" class="print-status-notice" role="status" aria-live="polite">Ready when your document is uploaded.</div>
+        <button class="pbtn" onclick="order()" id="printBtn" type="button">
           <span class="pbtn-left">
-            <span class="pbtn-text">Print</span>
-            <span class="pbtn-amount" id="payTotal">₹0</span>
+            <span class="pbtn-text">Send to Printer</span>
+            <span class="pbtn-amount" id="payTotal">Estimate ₹0 · No payment</span>
           </span>
           <span class="pbtn-arrow">→</span>
         </button>
