@@ -9,7 +9,7 @@ const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 10000);
 const WORKER_PORT = Number(process.env.WORKER_PORT || 5001);
 const WORKER_URL = 'http://127.0.0.1:' + WORKER_PORT;
-const API_PREFIXES = ['/health', '/convert', '/status/', '/slides/', '/cancel/', '/list'];
+const API_PREFIXES = ['/health', '/convert', '/status/', '/slides/', '/cancel/', '/list', '/api/print-bridge/'];
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
