@@ -223,17 +223,13 @@ const printJobState = window.printJobState = window.printJobState || { running:f
 let printAbort = false;
 
 function updatePrintProgressUI(label,done,total,percent){
-  const root=document.getElementById('printProgress');
-  if(root)root.classList.add('on');
+  document.getElementById('printProgress')?.classList.add('on');
   const stage=document.getElementById('printProgressStage');
+  const sub=document.getElementById('printProgressSub');
+  const fill=document.getElementById('printProgressFill');
   if(stage)stage.textContent=label;
-  const bar=document.querySelector('#printProgress .print-progress-bar, #printProgress progress');
-  if(bar){
-    if('value' in bar){bar.max=100;bar.value=Math.max(0,Math.min(100,percent||0));}
-    else bar.style.width=Math.max(0,Math.min(100,percent||0))+'%';
-  }
-  const detail=document.querySelector('#printProgress .print-progress-detail');
-  if(detail)detail.textContent=total?String(done)+' / '+String(total):'';
+  if(sub)sub.textContent=total?String(done)+' of '+String(total)+' sheets':'Waiting for tablet confirmation';
+  if(fill)fill.style.width=Math.max(0,Math.min(100,Number(percent)||0))+'%';
 }
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 function cancelPrintJob(){
