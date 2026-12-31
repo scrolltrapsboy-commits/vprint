@@ -83,6 +83,70 @@ function emitJob(method,...args){
 
 /* ---- DIRECT PRINT — no payment gateway ------------------------ */
 let payInFlight=false;
+
+async function vprintCreatePdf(faces){
+  if(!window.jspdf?.jsPDF)throw new Error('PDF engine did not load. Refresh the page and try again.');
+  const landscape=S.orientation==='landscape';
+  const pdf=new window.jspdf.jsPDF({orientation:landscape?'landscape':'portrait',unit:'mm',format:'a4',compress:true});
+  const pageW=landscape?297:210,pageH=landscape?210:297;
+  for(let i=0;i<faces.length;i++){
+    const face=faces[i],canvas=document.createElement('canvas');
+    canvas.width=face.width||face.naturalWidth;canvas.height=face.height||face.naturalHeight;
+    const ctx=canvas.getContext('2d');
+    if(!ctx||!canvas.width||!canvas.height)throw new Error('Could not prepare print sheet '+(i+1)+'.');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(face,0,0);
+    const data=canvas.toDataURL('image/jpeg',0.94);
+    if(i)pdf.addPage('a4',landscape?'landscape':'portrait');
+    pdf.addImage(data,'JPEG',0,0,pageW,pageH,undefined,'FAST');
+  }
+  return pdf.output('blob');
+}
+
+async function vprintSubmitToTablet(faces){
+  const base=(window.location.origin||'').replace(/\/+$/,'');
+  const key=window.prompt('Enter the V PRINT registration key to securely submit this print job to your tablet:');
+  if(!key)return null;
+  printNotice('Checking V PRINT CONNECT tablet…','working');
+  const devicesResponse=await fetch(base+'/api/print-bridge/available-devices',{cache:'no-store'});
+  const devicesData=await devicesResponse.json().catch(()=>({}));
+  if(!devicesResponse.ok)throw new Error(devicesData.error||'Could not find the registered tablet.');
+  const devices=(devicesData.devices||[]).filter(d=>d.online);
+  if(!devices.length)throw new Error('No V PRINT CONNECT tablet is online. Open the app and press START BRIDGE.');
+  const device=devices[0];
+  printNotice('Creating print-ready PDF…','working');
+  const blob=await vprintCreatePdf(faces);
+  if(blob.size>50*1024*1024)throw new Error('Generated print PDF exceeds the 50 MB tablet queue limit.');
+  const form=new FormData();
+  form.append('file',blob,'vprint-order.pdf');
+  form.append('deviceId',device.deviceId);
+  form.append('copies',String(Math.max(1,Math.min(50,Number(S.copies)||1))));
+  form.append('paper','A4');
+  form.append('orientation',S.orientation==='landscape'?'landscape':'portrait');
+  printNotice('Sending print job to '+(device.name||'V PRINT CONNECT')+'…','working');
+  const response=await fetch(base+'/api/print-bridge/submit',{method:'POST',headers:{'X-Registration-Key':key},body:form});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error||('Print queue rejected the job (HTTP '+response.status+').'));
+  if(!data.job?.id)throw new Error('Server did not return a print job ID.');
+  return data.job.id;
+}
+
+async function vprintWaitForTablet(jobId){
+  const base=(window.location.origin||'').replace(/\/+$/,'');
+  const deadline=Date.now()+10*60*1000;
+  while(Date.now()<deadline&&!printAbort){
+    await sleep(2500);
+    const response=await fetch(base+'/api/print-bridge/public/jobs/'+encodeURIComponent(jobId),{cache:'no-store'});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||'Could not read tablet print status.');
+    const job=data.job||{};
+    if(job.status==='completed')return job;
+    if(job.status==='failed')throw new Error(job.error||'The tablet reported a printer failure.');
+    if(job.status==='queued')printNotice('Print job queued on tablet…','working');
+    else if(job.status==='printing')printNotice('Tablet is sending the document to the printer…','working');
+  }
+  if(printAbort)throw new Error('Print job cancelled.');
+  throw new Error('Timed out waiting for the tablet to confirm printing. Check V PRINT CONNECT and the printer.');
+}
 function printNotice(message,kind='info'){
   const prefix=kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
   toast(prefix+message);
@@ -148,6 +212,8 @@ async function runFullPrintWorkflow(){
     return finishPrintJob(false);
   }
   if(printAbort||!faces||!faces.length)return finishPrintJob(false);
+  const bridgeJobId=await vprintSubmitToTablet(faces);
+  if(!bridgeJobId){printAbort=true;return finishPrintJob(false);}
 
   const totalPasses=faces.length; // every generated face gets its own animated pass
   updatePrintProgressUI('Building print queue…',0,totalPasses,32);
@@ -171,8 +237,9 @@ async function runFullPrintWorkflow(){
     emitJob('sheetComplete',i+1,totalPasses);
   }
 
-  updatePrintProgressUI('Finalizing…',totalPasses,totalPasses,95);
-  await sleep(200);
+  updatePrintProgressUI('Waiting for tablet and printer confirmation…',totalPasses,totalPasses,95);
+  printNotice('Print job sent. Waiting for the tablet to confirm the printer result…','working');
+  await vprintWaitForTablet(bridgeJobId);
   finishPrintJob(true);
 }
 
@@ -248,12 +315,9 @@ function finishPrintJob(success){
 
   emitJob('jobComplete');
   const total=getChargeableSheets();
-  updatePrintProgressUI('Print completed successfully',total,total,100);
-  printNotice('Print sheets are ready. Opening the browser print dialog; this does not confirm that the physical printer has finished.','working');
-  setTimeout(()=>{
-    document.getElementById('printProgress')?.classList.remove('on');
-    window.print();
-  },900);
+  updatePrintProgressUI('Printer confirmed completion',total,total,100);
+  printNotice('The tablet reported that the printer completed this job.','success');
+  setTimeout(()=>document.getElementById('printProgress')?.classList.remove('on'),1800);
 }
 
 /* ---- RACE-CONDITION FIX, fully applied ------------------------
