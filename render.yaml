@@ -4,8 +4,9 @@ services:
     runtime: docker
     plan: free
     region: singapore
-    dockerfilePath: ./render_backend/Dockerfile
-    dockerContext: ./render_backend
+    rootDir: render_backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /health
     envVars:
       - key: PYTHONUNBUFFERED
