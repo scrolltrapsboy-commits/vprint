@@ -1,0 +1,9 @@
+{
+  "name": "vprint-single-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "V PRINT frontend and API on one Render service",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
