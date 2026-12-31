@@ -161,6 +161,69 @@ def fail_job(job_id: str):
     return _update_job(job_id, "failed", body.get("error", "Printer reported failure"))
 
 
+
+@print_bridge.get("/available-devices")
+def available_devices():
+    now = time.time()
+    with _lock:
+        devices = [{
+            "deviceId": d["id"],
+            "name": d["name"],
+            "online": now - d["last_seen"] < 90,
+            "printer": d.get("printer", {})
+        } for d in _devices.values() if now - d["last_seen"] < 90]
+    return jsonify(devices=devices)
+
+
+@print_bridge.post("/submit")
+def submit_print_job():
+    expected = os.getenv("VPRINT_BRIDGE_REGISTRATION_KEY", "")
+    supplied = request.headers.get("X-Registration-Key", "")
+    if not expected or not supplied or not hmac.compare_digest(supplied, expected):
+        return jsonify(error="Invalid print submission key."), 401
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        return jsonify(error="Attach the generated print PDF in the 'file' field."), 400
+    filename = secure_filename(upload.filename)
+    if Path(filename).suffix.lower() != ".pdf":
+        return jsonify(error="The print bridge accepts a PDF print document."), 415
+    device_id = request.form.get("deviceId", "").strip()
+    with _lock:
+        device = _devices.get(device_id)
+        if not device or time.time() - device["last_seen"] >= 90:
+            return jsonify(error="The selected V PRINT tablet is offline. Open V PRINT CONNECT and start the bridge."), 409
+    copies = request.form.get("copies", "1")
+    paper = request.form.get("paper", "A4").upper()
+    orientation = request.form.get("orientation", "portrait").lower()
+    if not copies.isdigit() or not 1 <= int(copies) <= 50:
+        return jsonify(error="copies must be between 1 and 50."), 400
+    if paper not in {"A4", "LETTER", "4X6"} or orientation not in {"portrait", "landscape"}:
+        return jsonify(error="Invalid paper or orientation."), 400
+    job_id = str(uuid.uuid4())
+    target = _files / (job_id + ".pdf")
+    upload.save(target)
+    if target.stat().st_size > MAX_JOB_BYTES:
+        target.unlink(missing_ok=True)
+        return jsonify(error="Print file exceeds 50 MB."), 413
+    job = {"id": job_id, "device_id": device_id, "filename": filename, "path": str(target),
+           "copies": int(copies), "paper": paper, "orientation": orientation,
+           "status": "queued", "created_at": time.time(), "updated_at": time.time()}
+    with _lock:
+        _jobs[job_id] = job
+    return jsonify(job=_job_public(job)), 201
+
+
+@print_bridge.get("/public/jobs/<job_id>")
+def public_job_status(job_id: str):
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            return jsonify(error="Print job not found."), 404
+        result = _job_public(job)
+        result["error"] = job.get("error")
+    return jsonify(job=result)
+
+
 @print_bridge.get("/admin/devices")
 def admin_devices():
     if not _admin_ok():
