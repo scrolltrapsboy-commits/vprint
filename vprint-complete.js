@@ -162,15 +162,28 @@ if(typeof window.toast!=='function'){
   window.toast=toast;
 }
 function printNotice(message,kind='info'){
+  const text=String(message||'');
   const prefix=kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
-  toast(prefix+message);
+  // Update the persistent status region FIRST. Toast helpers in other bundles
+  // may be absent or scoped differently; they must never block user feedback.
   const region=document.getElementById('printStatusNotice');
   if(region){
-    region.textContent=message;
+    region.textContent=text;
     region.dataset.state=kind;
     region.setAttribute('role',kind==='error'?'alert':'status');
+    region.style.display='block';
+    region.style.visibility='visible';
   }
-  window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message,kind}}));
+  const toastEl=document.getElementById('toast');
+  if(toastEl){
+    toastEl.textContent=prefix+text;
+    toastEl.classList.add('on');
+    if(toastEl._vprintTimer)clearTimeout(toastEl._vprintTimer);
+    toastEl._vprintTimer=setTimeout(()=>toastEl.classList.remove('on'),4200);
+  }
+  console[kind==='error'?'error':'info']('[V PRINT]',text);
+  try{window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message:text,kind}}));}catch(_){}
+  return text;
 }
 async function order(){
   const payBtn=document.getElementById('printBtn');
@@ -207,7 +220,19 @@ window.order=order;
     button.addEventListener('click',event=>{
       event.preventDefault();
       event.stopImmediatePropagation();
-      window.order();
+      // Synchronous visible acknowledgement, before any async work begins.
+      const region=document.getElementById('printStatusNotice');
+      if(region){region.textContent='Button clicked. Checking document and tablet connection…';region.dataset.state='working';region.style.display='block';}
+      try{
+        const result=window.order();
+        if(result&&typeof result.catch==='function')result.catch(err=>{
+          console.error('[V PRINT] Unhandled click workflow error:',err);
+          printNotice(err&&err.message?err.message:'Unexpected print error. Check the browser console.','error');
+        });
+      }catch(err){
+        console.error('[V PRINT] Click handler failed:',err);
+        printNotice(err&&err.message?err.message:'Print button handler failed.','error');
+      }
     },true);
     console.info('[V PRINT] Send to Printer button wired');
   };
