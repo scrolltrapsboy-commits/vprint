@@ -13,9 +13,8 @@
 (function(){
   'use strict';
 
-  var CONVERTER_HOST = '127.0.0.1';
-  var CONVERTER_PORT = 5000;
-  var CONVERTER_BASE = 'http://' + CONVERTER_HOST + ':' + CONVERTER_PORT;
+  // Frontend and conversion API are hosted on the same Render service.
+  var CONVERTER_BASE = window.location.origin;
 
   function toast(msg){
     try{ if(window.toast) window.toast(msg); }catch(e){}
