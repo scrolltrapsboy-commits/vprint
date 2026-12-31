@@ -174,22 +174,25 @@ function printNotice(message,kind='info'){
 }
 async function order(){
   const payBtn=document.getElementById('printBtn');
+  // Never silently ignore a real click: tell the user exactly why it cannot start.
+  if(payInFlight || (window.printJobState && window.printJobState.running)){
+    printNotice('A print job is already running. Wait for it to finish or cancel it.','working');
+    return;
+  }
+  payInFlight=true;
+  if(payBtn){payBtn.disabled=true;payBtn.setAttribute('aria-busy','true');}
+  printNotice('Print button clicked. Checking your document…','working');
   try{
-    if(payInFlight || (window.printJobState && window.printJobState.running)) return;
     if(typeof S==='undefined' || !S) throw new Error('Print application state is not ready. Refresh the page.');
-    const hasFile=(Array.isArray(S.files)&&S.files.length>0)||!!S.file||!!S.currentFile;
+    const previews=Array.isArray(S.previewItems)?S.previewItems:[];
+    const hasFile=(Array.isArray(S.files)&&S.files.length>0)||!!S.file||!!S.currentFile||previews.length>0;
     if(!hasFile) throw new Error('Upload a document first.');
-    const pages=(typeof gt==='function'?Number(gt()):Number(S.pages||0));
-    if(!pages && !(Array.isArray(S.previewItems)&&S.previewItems.length)) throw new Error('The document has no ready pages. Wait for the preview to finish loading.');
+    if(!previews.length) throw new Error('Your document preview is not ready yet. Wait until the page thumbnails appear, then click Send to Printer again.');
     if(typeof runFullPrintWorkflow!=='function') throw new Error('Print engine did not load. Refresh the page with Ctrl+Shift+R.');
-    payInFlight=true;
-    if(payBtn){payBtn.disabled=true;payBtn.setAttribute('aria-busy','true');}
-    printNotice('Preparing your print job…','working');
     await runFullPrintWorkflow();
   }catch(err){
     console.error('[V PRINT] Send to Printer click failed:',err);
-    printNotice(err?.message||'Unable to start printing.','error');
-    if(typeof finishPrintJob==='function') finishPrintJob(false);
+    printNotice(err?.message||'Unable to start printing. Open the browser console for details.','error');
   }finally{
     payInFlight=false;
     if(payBtn){payBtn.disabled=false;payBtn.removeAttribute('aria-busy');}
