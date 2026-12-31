@@ -81,41 +81,38 @@ function emitJob(method,...args){
   }
 }
 
-/* ---- PAY BUTTON — real, awaited payment confirmation ----------- */
+/* ---- DIRECT PRINT — no payment gateway ------------------------ */
 let payInFlight=false;
+function printNotice(message,kind='info'){
+  const prefix=kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
+  toast(prefix+message);
+  const region=document.getElementById('printStatusNotice');
+  if(region){
+    region.textContent=message;
+    region.dataset.state=kind;
+    region.setAttribute('role',kind==='error'?'alert':'status');
+  }
+  window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message,kind}}));
+}
 async function order(){
-  if(payInFlight)return;
-  if(!S.files.length&&!S.file)return toast('Upload a document first');
-  if(!gt())return toast('Add pages to the preview first');
+  if(payInFlight||printJobState.running)return;
+  if(!S.files.length&&!S.file)return printNotice('Upload a document first.','error');
+  if(!gt())return printNotice('Add pages to the preview first.','error');
 
   payInFlight=true;
   const payBtn=document.getElementById('printBtn');
   if(payBtn)payBtn.disabled=true;
-  const amount=gt();
-
   try{
-    toast('Processing '+(S.paymentMethod||'payment').toUpperCase()+' payment for ₹'+amount+'…');
-    const paid=await confirmPayment(amount);
-    if(!paid){
-      toast('Payment failed — please try again');
-      return;
-    }
-    toast('Payment successful ✅');
+    printNotice('Preparing your print job…','working');
     await runFullPrintWorkflow();
   }catch(err){
-    console.error('Payment/print workflow failed:',err);
-    toast('Something went wrong — payment was not completed');
+    console.error('Direct print workflow failed:',err);
+    printNotice(err?.message||'Unable to prepare the print job.','error');
     finishPrintJob(false);
   }finally{
     payInFlight=false;
     if(payBtn)payBtn.disabled=false;
   }
-}
-
-function confirmPayment(amount){
-  return new Promise(resolve=>{
-    setTimeout(()=>resolve(true),900);
-  });
 }
 
 /* ---- UNIFIED WORKFLOW ------------------------------------------
@@ -240,7 +237,7 @@ function finishPrintJob(success){
   if(!success){
     emitJob('cancelled');
     updatePrintProgressUI('Print cancelled',0,0,0);
-    toast('Print job cancelled');
+    printNotice('Print job cancelled before completion.','error');
     setTimeout(()=>document.getElementById('printProgress')?.classList.remove('on'),900);
     return;
   }
@@ -248,7 +245,7 @@ function finishPrintJob(success){
   emitJob('jobComplete');
   const total=getChargeableSheets();
   updatePrintProgressUI('Print completed successfully',total,total,100);
-  toast('Print completed — opening browser print…');
+  printNotice('Print sheets are ready. Opening your device print dialog now; physical completion must be confirmed by the printer.','success');
   setTimeout(()=>{
     document.getElementById('printProgress')?.classList.remove('on');
     window.print();
@@ -289,7 +286,7 @@ function finishSnapshot(canvas,ifr,url){
 }
 
 /* ---- WIRE UP ----------------------------------------------------- */
-ensurePaymentMethodUI();
+// Payment selection is intentionally disabled: V PRINT currently uses direct printing without a gateway.
 
 /* ====================================================================
    SECTION 2 — PROFESSIONAL N-UP / BOOKLET SHEET GENERATOR
