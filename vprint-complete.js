@@ -213,31 +213,63 @@ async function order(){
 }
 window.order=order;
 (function wireVPrintSubmitButton(){
-  const wire=()=>{
-    const button=document.getElementById('printBtn');
-    if(!button || button.dataset.vprintWired==='1') return;
-    button.dataset.vprintWired='1';
-    button.addEventListener('click',event=>{
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      // Synchronous visible acknowledgement, before any async work begins.
-      const region=document.getElementById('printStatusNotice');
-      if(region){region.textContent='Button clicked. Checking document and tablet connection…';region.dataset.state='working';region.style.display='block';}
-      try{
-        const result=window.order();
-        if(result&&typeof result.catch==='function')result.catch(err=>{
-          console.error('[V PRINT] Unhandled click workflow error:',err);
-          printNotice(err&&err.message?err.message:'Unexpected print error. Check the browser console.','error');
-        });
-      }catch(err){
-        console.error('[V PRINT] Click handler failed:',err);
-        printNotice(err&&err.message?err.message:'Print button handler failed.','error');
+  // Delegate from document so the print action still works if the payment
+  // panel/button is re-rendered after this bundle loads.
+  if(window.__vprintSubmitDelegated==='1')return;
+  window.__vprintSubmitDelegated='1';
+
+  function statusRegion(button){
+    let region=document.getElementById('printStatusNotice');
+    if(!region){
+      region=document.createElement('div');
+      region.id='printStatusNotice';
+      region.className='print-status-notice';
+      region.setAttribute('role','alert');
+      region.setAttribute('aria-live','assertive');
+      const host=button.closest('#paymentCard')||button.parentElement||document.body;
+      host.insertBefore(region,button);
+    }
+    return region;
+  }
+  function showError(button,error){
+    const message=error&&error.message?error.message:String(error||'Unknown print error');
+    console.error('[V PRINT] Print Pay File failed:',error);
+    const region=statusRegion(button);
+    region.textContent='Print failed: '+message;
+    region.dataset.state='error';
+    region.setAttribute('role','alert');
+    region.style.display='block';
+    region.style.visibility='visible';
+    try{printNotice(message,'error')}catch(noticeError){
+      console.error('[V PRINT] Could not render print error notice:',noticeError);
+    }
+  }
+
+  document.addEventListener('click',event=>{
+    const button=event.target&&event.target.closest?event.target.closest('#printBtn'):null;
+    if(!button)return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const region=statusRegion(button);
+    region.textContent='Print button clicked. Checking document and tablet connection…';
+    region.dataset.state='working';
+    region.setAttribute('role','status');
+    region.style.display='block';
+    region.style.visibility='visible';
+    console.info('[V PRINT] Print Pay File button clicked');
+
+    try{
+      if(typeof window.order!=='function')throw new Error('Print handler did not load. Refresh the page with Ctrl+Shift+R.');
+      const result=window.order();
+      if(result&&typeof result.then==='function'){
+        result.catch(error=>showError(button,error));
       }
-    },true);
-    console.info('[V PRINT] Send to Printer button wired');
-  };
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',wire,{once:true});
-  else wire();
+    }catch(error){
+      showError(button,error);
+    }
+  },true);
+
+  console.info('[V PRINT] Delegated Print Pay File error handler installed');
 })();
 
 /* ---- COMPLETE PRINT WORKFLOW -----------------------------------
