@@ -159,25 +159,44 @@ function printNotice(message,kind='info'){
   window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message,kind}}));
 }
 async function order(){
-  if(payInFlight||printJobState.running)return;
-  if(!S.files.length&&!S.file)return printNotice('Upload a document first.','error');
-  if(!gt())return printNotice('Add pages to the preview first.','error');
-
-  payInFlight=true;
   const payBtn=document.getElementById('printBtn');
-  if(payBtn)payBtn.disabled=true;
   try{
+    if(payInFlight || (window.printJobState && window.printJobState.running)) return;
+    if(typeof S==='undefined' || !S) throw new Error('Print application state is not ready. Refresh the page.');
+    const hasFile=(Array.isArray(S.files)&&S.files.length>0)||!!S.file||!!S.currentFile;
+    if(!hasFile) throw new Error('Upload a document first.');
+    const pages=(typeof gt==='function'?Number(gt()):Number(S.pages||0));
+    if(!pages && !(Array.isArray(S.previewItems)&&S.previewItems.length)) throw new Error('The document has no ready pages. Wait for the preview to finish loading.');
+    if(typeof runFullPrintWorkflow!=='function') throw new Error('Print engine did not load. Refresh the page with Ctrl+Shift+R.');
+    payInFlight=true;
+    if(payBtn){payBtn.disabled=true;payBtn.setAttribute('aria-busy','true');}
     printNotice('Preparing your print job…','working');
     await runFullPrintWorkflow();
   }catch(err){
-    console.error('Direct print workflow failed:',err);
-    printNotice(err?.message||'Unable to prepare the print job.','error');
-    finishPrintJob(false);
+    console.error('[V PRINT] Send to Printer click failed:',err);
+    printNotice(err?.message||'Unable to start printing.','error');
+    if(typeof finishPrintJob==='function') finishPrintJob(false);
   }finally{
     payInFlight=false;
-    if(payBtn)payBtn.disabled=false;
+    if(payBtn){payBtn.disabled=false;payBtn.removeAttribute('aria-busy');}
   }
 }
+window.order=order;
+(function wireVPrintSubmitButton(){
+  const wire=()=>{
+    const button=document.getElementById('printBtn');
+    if(!button || button.dataset.vprintWired==='1') return;
+    button.dataset.vprintWired='1';
+    button.addEventListener('click',event=>{
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.order();
+    },true);
+    console.info('[V PRINT] Send to Printer button wired');
+  };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',wire,{once:true});
+  else wire();
+})();
 
 /* ---- UNIFIED WORKFLOW ------------------------------------------
    Sheets -> Queue -> Power on + show GLB printer -> animate the
