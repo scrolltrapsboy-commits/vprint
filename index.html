@@ -4617,7 +4617,7 @@ body.has-file .selected-strip{display:flex;flex-direction:column;}
           <div><div class="ct">Send to Printer</div><div class="cs">Review your total, then print</div></div>
         </div>
         <div id="printStatusNotice" class="print-status-notice" role="status" aria-live="polite">Ready when your document is uploaded.</div>
-        <button class="pbtn" onclick="order()" id="printBtn" type="button">
+        <button class="pbtn" onclick="if(typeof window.order!=='function'){const m='Print script did not load. Refresh the page and check your internet connection.';const s=document.getElementById('printStatusNotice');if(s){s.textContent='Print failed: '+m;s.dataset.state='error';s.setAttribute('role','alert');}console.error('[V PRINT] Print Pay File failed:',m);window.alert('PRINT FAILED: '+m);return false;}order();return false;" id="printBtn" type="button">
           <span class="pbtn-left">
             <span class="pbtn-text">Send to Printer</span>
             <span class="pbtn-amount" id="payTotal">Estimate ₹0 · No payment</span>
@@ -7128,7 +7128,7 @@ async function renderSlideToImage(xmlStr, slideNum, totalSlides) {
 console.log('✅ PPT pipeline delegated to server-based converter');
 </script>
 
-<script src="vprint-complete.js?v=6a261289"></script>
+<script src="vprint-complete.js?v=6299c028"></script>
 <script src="ppt-simple.js?v=187d491"></script>
 </body>
 </html>
