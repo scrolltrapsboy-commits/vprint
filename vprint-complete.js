@@ -204,8 +204,11 @@ async function order(){
     if(typeof runFullPrintWorkflow!=='function') throw new Error('Print engine did not load. Refresh the page with Ctrl+Shift+R.');
     await runFullPrintWorkflow();
   }catch(err){
+    const message=err&&err.message?err.message:'Unable to start printing. Open the browser console for details.';
     console.error('[V PRINT] Send to Printer click failed:',err);
-    printNotice(err?.message||'Unable to start printing. Open the browser console for details.','error');
+    try{printNotice(message,'error')}catch(noticeError){console.error('[V PRINT] Status display failed:',noticeError)}
+    // Last-resort visible feedback: never rely only on a toast or console.
+    try{window.alert('PRINT FAILED: '+message)}catch(alertError){console.error('[V PRINT] Could not show error dialog:',alertError)}
   }finally{
     payInFlight=false;
     if(payBtn){payBtn.disabled=false;payBtn.removeAttribute('aria-busy');}
