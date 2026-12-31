@@ -4,16 +4,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DEBIAN_FRONTEND=noninteractive
 
+# Install the native tools required by the single combined service.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libreoffice-impress libreoffice-writer fonts-liberation fonts-dejavu-core \
+    nodejs npm \
+    libreoffice-impress libreoffice-writer \
+    fonts-liberation fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY render_backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
 
-COPY render_backend/app.py ./app.py
-COPY . ./frontend/
+COPY render_backend/requirements.txt ./render_backend/requirements.txt
+RUN pip install --no-cache-dir -r render_backend/requirements.txt
+
+COPY . .
 
 EXPOSE 10000
-CMD ["gunicorn", "--bind", "0.0.0.0:10000", "--workers", "1", "--threads", "4", "--timeout", "300", "app:app"]
+CMD ["node", "server.js"]
