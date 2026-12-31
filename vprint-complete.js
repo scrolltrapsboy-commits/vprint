@@ -94,7 +94,7 @@ function printNotice(message,kind='info'){
   }
   window.dispatchEvent(new CustomEvent('vprint:status',{detail:{message,kind}}));
 }
-async async function order(){
+async function order(){
   if(payInFlight||printJobState.running)return;
   if(!S.files.length&&!S.file)return printNotice('Upload a document first.','error');
   if(!gt())return printNotice('Add pages to the preview first.','error');
