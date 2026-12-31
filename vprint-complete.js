@@ -147,6 +147,20 @@ async function vprintWaitForTablet(jobId){
   if(printAbort)throw new Error('Print job cancelled.');
   throw new Error('Timed out waiting for the tablet to confirm printing. Check V PRINT CONNECT and the printer.');
 }
+// V PRINT shared UI helpers and defaults.
+S.orientation=S.orientation||'portrait';
+S.layoutMode=S.layoutMode||'grid';
+if(typeof window.toast!=='function'){
+  function toast(message){
+    const el=document.getElementById('toast');
+    if(!el){console.log('[V PRINT]',message);return;}
+    el.textContent=String(message||'');
+    el.classList.add('on');
+    clearTimeout(el._vprintTimer);
+    el._vprintTimer=setTimeout(()=>el.classList.remove('on'),3200);
+  }
+  window.toast=toast;
+}
 function printNotice(message,kind='info'){
   const prefix=kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
   toast(prefix+message);
