@@ -1,11 +1,11 @@
 services:
   - type: web
     name: vprint-backend
-    runtime: node
+    runtime: docker
     plan: free
     region: singapore
-    buildCommand: apt-get update && apt-get install -y libreoffice-impress libreoffice-writer fonts-liberation fonts-dejavu-core && npm install && pip3 install -r render_backend/requirements.txt
-    startCommand: node server.js
+    dockerfilePath: ./render_backend/Dockerfile
+    dockerContext: .
     healthCheckPath: /health
     envVars:
       - key: PYTHONUNBUFFERED
