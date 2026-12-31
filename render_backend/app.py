@@ -15,6 +15,7 @@ import fitz
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
+from print_bridge import print_bridge
 
 APP_VERSION = "1.0.0"
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "150"))
@@ -32,6 +33,8 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "*").split(",") if x.strip()]
 CORS(app, resources={r"/*": {"origins": origins}}, methods=["GET", "POST", "OPTIONS"],
      allow_headers=["Content-Type", "Authorization", "X-Requested-With"])
+
+app.register_blueprint(print_bridge)
 
 jobs: dict[str, dict[str, Any]] = {}
 jobs_lock = threading.RLock()
