@@ -4,8 +4,7 @@ services:
     runtime: docker
     plan: free
     region: singapore
-    rootDir: render_backend
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./render_backend/Dockerfile
     dockerContext: .
     healthCheckPath: /health
     envVars:
