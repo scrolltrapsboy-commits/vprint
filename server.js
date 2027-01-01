@@ -20,7 +20,7 @@ const MIME = {
 
 const worker = spawn('python3', [
   '-m', 'gunicorn', '--bind', '127.0.0.1:' + WORKER_PORT,
-  '--workers', '1', '--threads', '4', '--timeout', '300', 'app:app'
+  '--workers', '1', '--threads', '16', '--timeout', '300', 'app:app'
 ], {
   cwd: path.join(ROOT, 'render_backend'),
   env: { ...process.env, FRONTEND_ROOT: ROOT },

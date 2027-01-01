@@ -1,42 +1,53 @@
-# V PRINT tablet print bridge
+# V PRINT CONNECT 0.4: setup and repair notes
 
-The Flask service exposes the tablet bridge under `/api/print-bridge`.
+## Why jobs failed (0.2)
+1. The app defaulted to RAW TCP 9100. It sent PWG raster, never read a reply, and then
+   always reported FAILED, whether or not anything printed.
+2. A report for a job the server had forgotten (any restart) returned 404 and stopped the
+   app fetching new jobs until its data was cleared.
+3. A restart also unregistered the tablet.
+4. Heartbeats stopped while printing, so a busy tablet looked offline.
+5. Queued jobs never expired, and website Cancel did not cancel them on the server.
 
-## Required Render environment variables
+Website code in this repository also could not print: no handler read the chosen file,
+`sheetBitmapCache` was never declared, and `pick()` / `chg()` (settings) did not exist.
 
-Set both values in the Render service Environment tab (never commit the values):
-- `VPRINT_BRIDGE_REGISTRATION_KEY`: one-time key entered in V PRINT CONNECT to register a tablet.
-- `VPRINT_BRIDGE_ADMIN_KEY`: secret used by the V PRINT server/operator to create print jobs and list registered devices.
+## Install (do these in order)
+1. Deploy this code to Render. Keep `VPRINT_BRIDGE_REGISTRATION_KEY` set, one worker.
+   The 0.2 app stops working against the new server (its token is rejected).
+2. Open `<backend>/api/print-bridge/health`; it should show `"protocol": 2`.
+3. If the tablet has V PRINT CONNECT 0.2, uninstall it first (different signing key). 0.3 updates in place.
+4. Install `vprint-connect-v0.4.apk` (allow "install unknown apps" when asked).
+5. Enter the backend URL, registration key, printer IP, port **631**.
+6. Tap **Save and register**, then **Test printer**. Expect `Ready: PWG raster ...`
+   or `Ready: Apple raster ...`. Anything else is the exact reason it cannot print.
+7. Tap **Start bridge**, then **Allow unrestricted battery**. On Xiaomi, Oppo, Vivo and
+   similar, also enable Autostart for the app.
+8. Give the printer a reserved (fixed) IP address in the router.
+9. On the website, press Ctrl+Shift+R, upload a one-page PDF and print it.
 
-The Render Blueprint declares both with `sync: false`, so Render prompts for them when applying the Blueprint. Existing services may need the values added manually.
+## What the website statuses mean
+| Status | Meaning |
+|---|---|
+| Completed | The printer reported the job finished. |
+| Failed | It did not print, or the printer aborted it. The message says which. |
+| Check the printer | Outcome not confirmed. Look at the paper before printing again. |
+| Waiting | Not sent yet. Expires after 5 minutes if the tablet or printer stays unavailable. |
 
-## Endpoints
+## Limits
+- One-sided only. PDF, JPG, PNG, WEBP, TXT, and PPT/PPTX (via the converter). Export Word to PDF.
+- Jobs are held in memory: a server restart loses queued jobs (the website says so).
 
-Tablet:
-- `POST /register` — bearer registration key; returns `deviceId` and `deviceToken`.
-- `POST /heartbeat` — bearer device token and printer status.
-- `POST /printer-status` — bearer device token and printer status.
-- `GET /jobs` — returns queued jobs assigned to that tablet.
-- `GET /jobs/{id}/download` — downloads a queued job file.
-- `POST /jobs/{id}/acknowledge` — marks a job printing.
-- `POST /jobs/{id}/complete` — marks a job completed.
-- `POST /jobs/{id}/failed` — marks a job failed.
+## Building and testing
+    cd android
+    ANDROID_JAR=.../android-34/android.jar KEYSTORE=... KEYPASS=... ./build.sh
+    pytest ../render_backend/tests
+The signing key is not in the repository. Keep it safe: updates must use the same key.
 
-Operator:
-- `GET /admin/devices` — `X-Admin-Key: <VPRINT_BRIDGE_ADMIN_KEY>`; returns device IDs and last-seen/printer state (never tokens).
-- `POST /admin/jobs` — same header, multipart fields `file`, `deviceId`, optional `copies`, `paper` (A4/LETTER/4X6), and `orientation` (portrait/landscape).
+## New in 0.4
 
-Example create-job request:
-```powershell
-curl.exe -X POST "https://YOUR-SERVICE.onrender.com/api/print-bridge/admin/jobs" `
-  -H "X-Admin-Key: YOUR_ADMIN_KEY" `
-  -F "deviceId=DEVICE_ID_FROM_ADMIN_DEVICES" `
-  -F "copies=1" -F "paper=A4" -F "orientation=portrait" `
-  -F "file=@C:\\path\\to\\sample.pdf"
-```
-
-## Current limitations
-
-This is an initial integration/test bridge. Device/job metadata and uploaded files are held in process memory and `/tmp`. They are lost when the Render instance restarts or redeploys. For production, move device/job state to a managed database and files to durable object storage (or add a persistent Render disk on a supported paid service). The current admin job endpoint is a test/operator interface; the public V PRINT website has not yet been wired to create jobs automatically.
-
-The Android app uses IPP at `http://PRINTER_IP:631/ipp/print` and requires the printer to accept IPP/PWG Raster. A TCP port 9100 test alone does not prove IPP on port 631 works; use the app's **Test printer (IPP)** action to verify.
+- Enter the registration key once. It is stored encrypted and the tablet registers again by itself.
+- Long polling (the server now runs 16 threads) and a 30 s heartbeat replace the 5 s and 10 s loops.
+- Wi-Fi high-performance lock only while printing; connections are reused.
+- Starts by itself after setup; reconnects when the network returns; searches for the printer if its IP changes.
+- Amber after 45 s without contact, red after 90 s or when the key is rejected.

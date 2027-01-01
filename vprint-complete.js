@@ -112,7 +112,8 @@ async function vprintSubmitToTablet(faces){
   if(!devicesResponse.ok)throw new Error(devicesData.error||'Could not find the registered tablet.');
   const devices=(devicesData.devices||[]).filter(d=>d.online);
   if(!devices.length)throw new Error('No V PRINT CONNECT tablet is online. Open the app and press START BRIDGE.');
-  const device=devices[0];
+  const device=devices.find(d=>d.printer&&d.printer.online);
+  if(!device)throw new Error('The tablet is online but cannot use the printer: '+((devices[0].printer||{}).detail||'no details'));
   printNotice('Creating print-ready PDF…','working');
   const blob=await vprintCreatePdf(faces);
   if(blob.size>50*1024*1024)throw new Error('Generated print PDF exceeds the 50 MB tablet queue limit.');
@@ -130,22 +131,46 @@ async function vprintSubmitToTablet(faces){
   return data.job.id;
 }
 
+let activeBridgeJobId=null;
+
+function printOutcomeError(message,outcome){
+  const error=new Error(message);
+  error.outcome=outcome; // 'failed' | 'unknown' | 'cancelled'
+  return error;
+}
+
 async function vprintWaitForTablet(jobId){
   const base=(window.location.origin||'').replace(/\/+$/,'');
-  const deadline=Date.now()+10*60*1000;
-  while(Date.now()<deadline&&!printAbort){
+  const deadline=Date.now()+22*60*1000;
+  let misses=0;
+  while(Date.now()<deadline){
     await sleep(2500);
-    const response=await fetch(base+'/api/print-bridge/public/jobs/'+encodeURIComponent(jobId),{cache:'no-store'});
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.error||'Could not read tablet print status.');
+    let response,data;
+    try{
+      response=await fetch(base+'/api/print-bridge/public/jobs/'+encodeURIComponent(jobId),{cache:'no-store'});
+      data=await response.json().catch(()=>({}));
+    }catch(_){response=null;}
+    // A dropped request says nothing about the print. Keep asking for about 2 minutes.
+    if(!response||response.status>=500){
+      if(++misses>48)throw printOutcomeError('Lost contact with the server. The job may still print; check the printer before printing again.','unknown');
+      printNotice('Reconnecting to the server…','working');
+      continue;
+    }
+    misses=0;
+    if(!response.ok)throw printOutcomeError(data.error||'Could not read the print status. Check the printer.','unknown');
     const job=data.job||{};
     if(job.status==='completed')return job;
-    if(job.status==='failed')throw new Error(job.error||'The tablet reported a printer failure.');
-    if(job.status==='queued')printNotice('Print job queued on tablet…','working');
-    else if(job.status==='printing')printNotice('Tablet is sending the document to the printer…','working');
+    if(job.status==='failed')throw printOutcomeError(job.error||'The tablet reported a printer failure.','failed');
+    if(job.status==='unknown')throw printOutcomeError(job.error||'Outcome unknown. Check the printer before printing again.','unknown');
+    if(job.status==='cancelled')throw printOutcomeError(job.error||'Print job cancelled.','cancelled');
+    printNotice(job.message||(job.status==='queued'?'Waiting for the tablet…':'The tablet is printing…'),'working');
   }
-  if(printAbort)throw new Error('Print job cancelled.');
-  throw new Error('Timed out waiting for the tablet to confirm printing. Check V PRINT CONNECT and the printer.');
+  // Do not leave a job behind that could print long after we stop watching.
+  try{
+    const r=await fetch(base+'/api/print-bridge/public/jobs/'+encodeURIComponent(jobId)+'/cancel',{method:'POST'});
+    if(r.ok)throw printOutcomeError('Not printed: the tablet never started this job, so it was cancelled.','failed');
+  }catch(err){if(err.outcome)throw err;}
+  throw printOutcomeError('No final answer from the tablet. Check the printer before printing again.','unknown');
 }
 // V PRINT shared UI helpers and defaults.
 S.orientation=S.orientation||'portrait';
@@ -163,14 +188,14 @@ if(typeof window.toast!=='function'){
 }
 function printNotice(message,kind='info'){
   const text=String(message||'');
-  const prefix=kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
+  const prefix=kind==='unknown'?'Check the printer: ':kind==='error'?'Print failed: ':kind==='success'?'Print update: ':'Print status: ';
   // Update the persistent status region FIRST. Toast helpers in other bundles
   // may be absent or scoped differently; they must never block user feedback.
   const region=document.getElementById('printStatusNotice');
   if(region){
     region.textContent=text;
     region.dataset.state=kind;
-    region.setAttribute('role',kind==='error'?'alert':'status');
+    region.setAttribute('role',kind==='error'||kind==='unknown'?'alert':'status');
     region.style.display='block';
     region.style.visibility='visible';
   }
@@ -206,9 +231,12 @@ async function order(){
   }catch(err){
     const message=err&&err.message?err.message:'Unable to start printing. Open the browser console for details.';
     console.error('[V PRINT] Send to Printer click failed:',err);
-    try{printNotice(message,'error')}catch(noticeError){console.error('[V PRINT] Status display failed:',noticeError)}
+    const outcome=err&&err.outcome;
+    const kind=outcome==='unknown'?'unknown':outcome==='cancelled'?'info':'error';
+    try{printNotice(message,kind)}catch(noticeError){console.error('[V PRINT] Status display failed:',noticeError)}
     // Last-resort visible feedback: never rely only on a toast or console.
-    try{window.alert('PRINT FAILED: '+message)}catch(alertError){console.error('[V PRINT] Could not show error dialog:',alertError)}
+    const heading=outcome==='unknown'?'PRINT NOT CONFIRMED: ':outcome==='cancelled'?'':'PRINT FAILED: ';
+    try{window.alert(heading+message)}catch(alertError){console.error('[V PRINT] Could not show error dialog:',alertError)}
   }finally{
     payInFlight=false;
     if(payBtn){payBtn.disabled=false;payBtn.removeAttribute('aria-busy');}
@@ -295,9 +323,21 @@ function updatePrintProgressUI(label,done,total,percent){
   if(fill)fill.style.width=Math.max(0,Math.min(100,Number(percent)||0))+'%';
 }
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
-function cancelPrintJob(){
-  printAbort=true;
-  printNotice('Cancellation requested.','working');
+async function cancelPrintJob(){
+  // Before submission we can simply stop. After it, only the server can say
+  // whether the job can still be stopped.
+  if(!activeBridgeJobId){
+    printAbort=true;
+    printNotice('Cancellation requested.','working');
+    return;
+  }
+  try{
+    const response=await fetch('/api/print-bridge/public/jobs/'+encodeURIComponent(activeBridgeJobId)+'/cancel',{method:'POST'});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)printNotice(data.error||'Could not cancel the job.','working');
+  }catch(_){
+    printNotice('Could not reach the server to cancel. The job may still print.','working');
+  }
 }
 window.cancelPrintJob=cancelPrintJob;
 
@@ -358,22 +398,24 @@ async function runFullPrintWorkflow(){
     });
     if(printAbort)throw new Error('Print job cancelled.');
     updatePrintProgressUI('Sending document to V PRINT CONNECT…',faces.length,faces.length,50);
+    if(printAbort)throw printOutcomeError('Print job cancelled.','cancelled');
     const bridgeJobId=await vprintSubmitToTablet(faces);
     if(!bridgeJobId)throw new Error('Print submission was cancelled. No job was sent.');
+    activeBridgeJobId=bridgeJobId;
     updatePrintProgressUI('Waiting for tablet and printer…',0,0,60);
     printNotice('Job queued. Waiting for the tablet and printer…','working');
     await vprintWaitForTablet(bridgeJobId);
     updatePrintProgressUI('Print completed',1,1,100);
-    printNotice('The tablet confirmed that the printer completed the job.','success');
+    printNotice('The printer confirmed that the job completed.','success');
   }catch(err){
     console.error('[V PRINT] Print workflow failed:',err);
-    printNotice(err?.message||'Print failed. Check the tablet connection and printer.','error');
+    printNotice(err?.message||'Print failed. Check the tablet connection and printer.',err?.outcome==='unknown'?'unknown':'error');
     throw err;
   }finally{
     printJobState.running=false;
+    activeBridgeJobId=null;
     if(printBtn)printBtn.style.display='';
     if(cancelBtn)cancelBtn.style.display='none';
-    if(printAbort)printNotice('Print cancelled.','error');
     setTimeout(()=>document.getElementById('printProgress')?.classList.remove('on'),2200);
   }
 }
@@ -459,6 +501,9 @@ S.orientation = S.orientation || 'portrait';  // 'portrait' | 'landscape'
 S.layoutMode  = S.layoutMode  || 'grid';      // 'grid' | 'booklet'
 
 const PRINT_DPI = 100;
+// Composited sheets, keyed by printSheetCacheKey().
+const sheetBitmapCache=new Map();
+function invalidateSheetCache(){sheetBitmapCache.clear();}
 function mmToPx(mm){ return Math.max(0, Math.round((mm||0) * (PRINT_DPI/25.4))); }
 
 /* ---- sheet canvas size, orientation-aware -------------------- */
@@ -1015,6 +1060,9 @@ if(typeof window.drawPage==='function' && !window.__origDrawPageForSheets){
   /* ---- 5) buildAllPrintSheets — batched across the worker pool
      instead of one face at a time; caches + LRU-evicts results -- */
   window.buildAllPrintSheets=async function(onProgress){
+    // The key does not identify the document or every edit, so never reuse
+    // sheets from an earlier print: that could print the previous file.
+    sheetBitmapCache.clear();
     const perSheet=Math.max(1,Number(S.perSheet)||1);
     const groups=computePrintSheetGroups();
     const total=groups.length;
