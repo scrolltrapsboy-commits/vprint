@@ -5416,7 +5416,7 @@ function mountNewAppOverlay(){
     ifr.setAttribute('title','V PRINT')
     // Use srcdoc which is more reliable than blob URLs
     ifr.srcdoc = htmlContent
-    ifr.setAttribute('sandbox','allow-same-origin allow-scripts allow-popups allow-forms allow-presentation')
+    // Trusted V PRINT page: keep srcdoc same-origin so its print API request carries the website Origin.
     document.getElementById('newAppOverlay').appendChild(ifr)
   }catch(e){
     newAppMounted=false
