@@ -386,14 +386,26 @@ def submit_print_job():
 def submit_print_job_from_website():
     # Browser requests must originate from this same host. The secret stays
     # server-side in Render and is never exposed to page JavaScript.
-    origin = request.headers.get("Origin", "")
-    if not origin:
-        return jsonify(error="Missing browser origin; reload the V PRINT website."), 403
+    # Sandboxed srcdoc pages can send Origin: null even when they are
+    # embedded by the genuine V PRINT page. In that case, validate the
+    # Referer origin instead of rejecting every legitimate embedded request.
+    # Never accept a missing/opaque Origin without a matching same-host
+    # Referer; this endpoint uses the server-side registration key.
     from urllib.parse import urlparse
-    origin_host = (urlparse(origin).hostname or "").lower()
+    origin = (request.headers.get("Origin") or "").strip()
+    referer = (request.headers.get("Referer") or "").strip()
     request_host = (request.host.split(":", 1)[0] or "").lower()
-    if not origin_host or origin_host != request_host:
-        return jsonify(error="Print requests must come from the V PRINT website."), 403
+
+    if origin and origin.lower() != "null":
+        source_host = (urlparse(origin).hostname or "").lower()
+    else:
+        source_host = (urlparse(referer).hostname or "").lower()
+
+    fetch_site = (request.headers.get("Sec-Fetch-Site") or "").lower()
+    if (not source_host or source_host != request_host
+            or (fetch_site and fetch_site not in ("same-origin", "none"))):
+        return jsonify(error="Print requests must come from the V PRINT website. "
+                             "Reload V PRINT directly and try again."), 403
     return _submit_job_with_key(os.getenv("VPRINT_BRIDGE_REGISTRATION_KEY", ""))
 
 
