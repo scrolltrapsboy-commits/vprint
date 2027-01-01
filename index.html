@@ -5430,6 +5430,32 @@ function showNewAppPage(){
   mountNewAppOverlay()
   var overlay=document.getElementById('newAppOverlay')
   if(overlay) overlay.classList.add('on')
+
+  // Keep a clear route back to the main V PRINT page when the embedded
+  // legacy interface is shown. The main page already owns the real order()
+  // workflow and its Send to Printer control.
+  var mainPrintAccess=document.getElementById('vprintMainPageAccess')
+  if(!mainPrintAccess){
+    mainPrintAccess=document.createElement('button')
+    mainPrintAccess.id='vprintMainPageAccess'
+    mainPrintAccess.type='button'
+    mainPrintAccess.textContent='Open Main Print Page'
+    mainPrintAccess.setAttribute('aria-label','Close the embedded page and open the main V PRINT page')
+    mainPrintAccess.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;padding:13px 18px;border:0;border-radius:999px;background:#111827;color:#fff;font:600 14px system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.28);cursor:pointer'
+    mainPrintAccess.addEventListener('click',function(){
+      var activeOverlay=document.getElementById('newAppOverlay')
+      if(activeOverlay) activeOverlay.classList.remove('on')
+      mainPrintAccess.style.display='none'
+      var printCard=document.getElementById('paymentCard')
+      if(printCard){
+        printCard.scrollIntoView({behavior:'smooth',block:'center'})
+        var printButton=document.getElementById('printBtn')
+        if(printButton) printButton.focus({preventScroll:true})
+      }
+    })
+    document.body.appendChild(mainPrintAccess)
+  }
+  mainPrintAccess.style.display='block'
 }
 
 /* ── Animated OUTPUT paper with canvas texture ── */
