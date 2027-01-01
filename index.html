@@ -205,6 +205,7 @@ body { background: var(--bg); color: var(--text); }
 .modal-arrow.right { right: 12px; }
 .modal-counter { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.6); padding: 4px 12px; border-radius: 50px; font-size: 12px; color: var(--muted); pointer-events: none; }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body>
 <div class="container">
@@ -308,7 +309,8 @@ body { background: var(--bg); color: var(--text); }
       <div onclick="setPayment(this)">Paytm</div>
       <div onclick="setPayment(this)">QR</div>
     </div>
-    <button class="pay-btn" id="payBtn">Pay &#8377;5</button>
+    <button class="pay-btn" id="payBtn" type="button">Send to Printer</button>
+    <p id="vprintPrintStatus" role="status" aria-live="polite" style="margin:12px 0 0;color:#b8c3d8;font-size:13px"></p>
   </div>
 </div>
 
@@ -853,5 +855,6 @@ function updatePrice(){
   document.getElementById('payBtn').textContent='Pay \u20B9'+total;
 }
 </script>
+<script src="/vprint-print.js"></script>
 </body>
 </html>
