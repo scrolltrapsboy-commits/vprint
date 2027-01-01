@@ -14,3 +14,8 @@ coverage/
 .venv/
 venv/
 __pycache__/
+
+# Android signing material
+*.keystore
+*.jks
+__pycache__/
