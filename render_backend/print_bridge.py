@@ -356,11 +356,9 @@ def available_devices():
     return jsonify(devices=devices)
 
 
-@print_bridge.post("/submit")
-def submit_print_job():
+def _submit_job_with_key(supplied_key: str):
     expected = os.getenv("VPRINT_BRIDGE_REGISTRATION_KEY", "")
-    supplied = request.headers.get("X-Registration-Key", "")
-    if not expected or not supplied or not _same(supplied, expected):
+    if not expected or not supplied_key or not _same(supplied_key, expected):
         return jsonify(error="Invalid print submission key."), 401
     upload = request.files.get("file")
     if not upload or not upload.filename:
@@ -377,6 +375,26 @@ def submit_print_job():
             return jsonify(error="The tablet is online but cannot use the printer: "
                                  + device["printer"].get("detail", "")), 409
     return _queue(upload, filename, ".pdf", device_id)
+
+
+@print_bridge.post("/submit")
+def submit_print_job():
+    return _submit_job_with_key(request.headers.get("X-Registration-Key", ""))
+
+
+@print_bridge.post("/submit-web")
+def submit_print_job_from_website():
+    # Browser requests must originate from this same host. The secret stays
+    # server-side in Render and is never exposed to page JavaScript.
+    origin = request.headers.get("Origin", "")
+    if not origin:
+        return jsonify(error="Missing browser origin; reload the V PRINT website."), 403
+    from urllib.parse import urlparse
+    origin_host = (urlparse(origin).hostname or "").lower()
+    request_host = (request.host.split(":", 1)[0] or "").lower()
+    if not origin_host or origin_host != request_host:
+        return jsonify(error="Print requests must come from the V PRINT website."), 403
+    return _submit_job_with_key(os.getenv("VPRINT_BRIDGE_REGISTRATION_KEY", ""))
 
 
 @print_bridge.get("/public/jobs/<job_id>")
