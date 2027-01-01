@@ -117,3 +117,28 @@ def test_submit_web_accepts_matching_explicit_origin(env):
     )
     assert response.status_code == 200
 
+
+
+def test_submit_web_accepts_opaque_srcdoc_with_same_origin_fetch_metadata(env):
+    _, c, _, reg, _, _ = env
+    response = c.post(
+        B + "/submit-web",
+        headers={"Origin": "null", "Referer": "about:srcdoc",
+                 "Sec-Fetch-Site": "same-origin"},
+        data={"deviceId": reg["deviceId"],
+              "file": (io.BytesIO(b"%PDF-1.4"), "a.pdf")},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["job"]["id"]
+
+
+def test_submit_web_rejects_opaque_origin_without_same_origin_metadata(env):
+    _, c, _, reg, _, _ = env
+    response = c.post(
+        B + "/submit-web",
+        headers={"Origin": "null", "Referer": "about:srcdoc",
+                 "Sec-Fetch-Site": "cross-site"},
+        data={"deviceId": reg["deviceId"],
+              "file": (io.BytesIO(b"%PDF-1.4"), "a.pdf")},
+    )
+    assert response.status_code == 403
