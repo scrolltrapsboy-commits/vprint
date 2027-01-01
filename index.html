@@ -5433,6 +5433,8 @@ function installVPrintEmbeddedSubmitBridge(){
 function mountNewAppOverlay(){
   if(newAppMounted) return
   newAppMounted=true
+  // Install the parent-side print bridge before the embedded page can send a job.
+  installVPrintEmbeddedSubmitBridge();
   try{
     // Decode the base64 HTML directly to a string
     var htmlContent = atob(PRINT_PAGE_B64)
