@@ -1,37 +1,42 @@
-# V PRINT Render Backend
+# V PRINT combined website, conversion API and tablet print bridge
 
-This service provides the PowerPoint conversion API used by V PRINT. It converts PPT/PPTX uploads to PNG slide previews using LibreOffice and PyMuPDF.
+The Render service runs the website and Python API behind one same-origin Node gateway. The website is served from the repository root; API requests are proxied to the Flask worker.
 
-## Deploy on Render
+## Render deployment
 
-1. Push this repository to GitHub.
-2. In Render, choose **New + → Blueprint** and connect `scrolltrapsboy-commits/vprint`.
-3. Render reads the root `render.yaml` and creates the Docker web service named `vprint-backend`.
-4. Wait for the first build and deploy to finish.
-5. Open `https://YOUR-SERVICE.onrender.com/health`. It should return JSON with `"ok": true` and `"libreoffice": true`.
-6. Save the service URL. The HTML/JavaScript still needs a later change to replace its local `127.0.0.1:5000` converter URL with this Render URL. Do not edit the frontend URL until the service health check succeeds.
+1. Connect `scrolltrapsboy-commits/vprint` to Render as a Blueprint. Render reads the root `render.yaml`.
+2. Set `VPRINT_BRIDGE_REGISTRATION_KEY` to a long random secret. Keep it private; enter the same value in V PRINT CONNECT and when the website asks to submit a print job.
+3. Set `VPRINT_BRIDGE_ADMIN_KEY` to a separate long random secret if the operator endpoints are used.
+4. Deploy the Docker service. The Dockerfile installs LibreOffice and the Python dependencies, then starts the Node gateway and one Gunicorn worker.
+5. Verify `https://YOUR-SERVICE.onrender.com/health` returns HTTP 200 with `ok: true` and `libreoffice: true`.
+6. Verify `https://YOUR-SERVICE.onrender.com/api/print-bridge/health` reports `protocol: 2` and `registration_configured: true`.
+7. Install/configure a compatible V PRINT CONNECT tablet app, register it with the same registration key, set the Brother printer IP and IPP port 631, run its printer test, and start the bridge.
+8. Open the website on the same Render service, upload a supported document, wait for previews to finish, and press **Send to Printer**. The page creates a PDF, submits it to the same-origin print bridge, and polls the job state returned by the tablet.
+
+## Print flow
+
+- Browser: `GET /api/print-bridge/available-devices`
+- Browser: `POST /api/print-bridge/submit` with multipart `file`, `deviceId`, `copies`, `paper`, and `orientation`; header `X-Registration-Key`.
+- Tablet: registers with `POST /api/print-bridge/register`, then sends authenticated heartbeats, polls `GET /api/print-bridge/jobs`, downloads and acknowledges jobs, and reports completion/failure.
+- Browser: polls `GET /api/print-bridge/public/jobs/{job_id}`.
+
+Requests are same-origin. This avoids the opaque-origin/CORS failure that can happen when a page is submitted from an embedded `about:srcdoc` iframe. The main website is now a standalone root `index.html`, not a base64-wrapped iframe page.
 
 ## API
 
-- `GET /` — service information
-- `GET /health` — health check
-- `POST /convert` — multipart upload, field name `file`; returns `job_id`
-- `GET /status/{job_id}` — conversion status and slide URLs
-- `GET /slides/{job_id}/{filename}` — PNG slide image
-- `POST /cancel/{job_id}` — request cancellation
-- `GET /list` — active and recent jobs
+- `GET /health` — combined service and LibreOffice health check
+- `GET /api/print-bridge/health` — print bridge status
+- `POST /convert` — multipart PowerPoint conversion, field `file`
+- `GET /status/{job_id}` — conversion status
+- `GET /slides/{job_id}/{filename}` — rendered slide PNG
+- `POST /cancel/{job_id}` — cancel conversion
+- `GET /list` — recent conversion jobs
 
-## Environment variables
+## Runtime constraints and safety
 
-- `CORS_ORIGINS`: comma-separated allowed website origins. Set this to the exact V PRINT website origin(s) after the frontend URL is known. `*` is only a temporary setup value.
-- `MAX_UPLOAD_MB`: maximum upload size (default 150).
-- `MAX_SLIDES`: maximum slides per presentation (default 100).
-- `RENDER_DPI`: image render quality (default 192 DPI).
-- `MAX_CONCURRENT_JOBS`: conversion concurrency (default 2).
-- `JOB_TTL_SECONDS`: completed/error job retention (default 900 seconds).
-
-## Important limitations of this first deployment
-
-The job queue and generated files are held in process memory and the container's temporary filesystem. They are not durable: a restart, redeploy, or scaling to multiple instances can interrupt jobs and remove previews. Keep one instance for this initial integration. Before production use with important documents or multiple users, move job metadata to Redis/PostgreSQL and generated slide files to persistent object storage. Also configure CORS to the exact frontend domain and add user authentication/quotas before exposing this endpoint to unrestricted public traffic.
-
-This backend does not process payments or send print jobs to the Brother printer. Those require separate integrations and will be addressed without pretending that browser print is direct network printing.
+- Keep exactly one Render instance and one Gunicorn worker: print queue/device state is held in process memory.
+- Jobs and generated files use the container temporary filesystem. A restart/redeploy can lose queued jobs and previews. Do not submit the same job again until the printer is checked if a job's final state is unknown.
+- The print bridge accepts PDF jobs up to 50 MB. It validates the PDF signature, device availability, copies (1–50), paper and orientation.
+- A successful browser submission means the server queued the job; only the tablet's final report can mark it completed. A completed state means the tablet/printer stack reported completion; it is not a physical paper sensor.
+- The bridge does not expose printer credentials to the browser. The registration key is submitted only to the same-origin backend over HTTPS.
+- Configure access controls and rate limits before public production use. The registration key is a shared secret; do not publish it in source control.
