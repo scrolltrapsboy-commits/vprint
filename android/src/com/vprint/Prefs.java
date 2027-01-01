@@ -4,7 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.util.Base64;
+import android.os.Build;
 import com.vprint.core.Bridge;
+import com.vprint.core.Link;
+import java.io.IOException;
 import java.security.KeyStore;
 import java.util.Date;
 import java.util.HashSet;
@@ -15,7 +18,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** Settings, job records and the encrypted device token. */
-final class Prefs implements Bridge.Store {
+final class Prefs implements Bridge.Store, Link.Keys {
     static final String DEFAULT_URL = "https://vprint-kh67.onrender.com";
     static final String DEFAULT_IP = "192.168.31.108";
     private final SharedPreferences p;
@@ -47,9 +50,21 @@ final class Prefs implements Bridge.Store {
         return g.generateKey();
     }
 
-    String token() {
+    @Override public String token() { return secret("token"); }
+    @Override public String registrationKey() { return secret("regkey"); }
+    @Override public String deviceName() { return Build.MODEL; }
+
+    @Override public void saveToken(String v) throws IOException {
         try {
-            String[] parts = get("token").split(":");
+            setSecret("token", v);
+        } catch (Exception e) {
+            throw new IOException("Could not store the token: " + e.getMessage());
+        }
+    }
+
+    private String secret(String name) {
+        try {
+            String[] parts = get(name).split(":");
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
             return new String(c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), "UTF-8");
@@ -58,10 +73,10 @@ final class Prefs implements Bridge.Store {
         }
     }
 
-    void setToken(String v) throws Exception {
+    void setSecret(String name, String v) throws Exception {
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, key());
-        put("token", Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ':'
+        put(name, Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ':'
                 + Base64.encodeToString(c.doFinal(v.getBytes("UTF-8")), Base64.NO_WRAP));
     }
 

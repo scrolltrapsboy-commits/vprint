@@ -10,6 +10,8 @@ public final class Printer {
     public final String format;
     public final int dpi;
     public final boolean color;
+    /** Make and model, used to find the same printer again if its address changes. */
+    public String model = "";
 
     private Printer(boolean ready, String detail, String format, int dpi, boolean color) {
         this.ready = ready; this.detail = detail; this.format = format; this.dpi = dpi; this.color = color;
@@ -58,7 +60,9 @@ public final class Printer {
         for (String s : reasons) stopped |= s.endsWith("-error");
         if (stopped) return new Printer(false, "Printer stopped: " + describe(reasons), format, dpi, color);
         String kind = format.equals(Ipp.PWG) ? "PWG raster" : "Apple raster";
-        return new Printer(true, "Ready: " + kind + ' ' + dpi + " dpi " + (color ? "colour" : "greyscale"), format, dpi, color);
+        Printer p = new Printer(true, "Ready: " + kind + ' ' + dpi + " dpi " + (color ? "colour" : "greyscale"), format, dpi, color);
+        p.model = r.text("printer-make-and-model");
+        return p;
     }
 
     /** 300 if offered, else the smallest above it, else the largest; 300 if the printer does not say. */

@@ -17,10 +17,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import com.vprint.core.Api;
+import com.vprint.core.Health;
 import com.vprint.core.Ipp;
+import com.vprint.core.Link;
 import com.vprint.core.Printer;
-import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -32,13 +32,15 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             boolean on = prefs.get("on").equals("1");
             boolean restricted = !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
-            status.setText("V PRINT CONNECT 0.3\nBridge: " + (on ? prefs.get("state") : "Stopped")
-                    + "\nServer: " + prefs.get("server")
-                    + "\nPrinter " + prefs.ip() + ':' + prefs.port() + " (IPP): " + prefs.get("printer")
-                    + "\nLast heartbeat: " + prefs.get("beat")
+            int level = on ? Health.level(System.currentTimeMillis(), Status.serverOk, Status.printerOk, Status.keyRejected) : Health.RED;
+            status.setTextColor(level == Health.GREEN ? 0xFF2E7D32 : level == Health.AMBER ? 0xFFB26A00 : 0xFFC62828);
+            status.setText("V PRINT CONNECT 0.4\nBridge: " + (on ? prefs.get("state") : "Stopped")
+                    + "\nServer: " + Status.server
+                    + "\nPrinter " + prefs.ip() + ':' + prefs.port() + " (IPP): " + Status.printer
                     + "\nPrinting: " + (prefs.get("current").length() == 0 ? "none" : prefs.get("current"))
                     + (restricted ? "\n\nBattery optimisation is ON: Android may stop the bridge. Tap Allow unrestricted battery." : ""));
-            log.setText(prefs.get("log"));
+            String history = prefs.get("log");
+            if (!history.contentEquals(log.getText())) log.setText(history);
             handler.postDelayed(this, 2000);
         }
     };
@@ -55,23 +57,19 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         status = text("");
         url = field("Backend URL (https://...)", prefs.url(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        key = field("Registration key (blank = keep current registration)", "",
+        key = field("Registration key (saved encrypted; blank = keep)", "",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         ip = field("Printer IP address", prefs.ip(), InputType.TYPE_CLASS_TEXT);
         port = field("Printer IPP port (normally 631)", String.valueOf(prefs.port()), InputType.TYPE_CLASS_NUMBER);
-        button("Save and register", new View.OnClickListener() {
-            @Override public void onClick(View v) { if (save()) register(); }
+        button("Save and connect", new View.OnClickListener() {
+            @Override public void onClick(View v) { if (save()) connect(); }
         });
         button("Test printer", new View.OnClickListener() {
             @Override public void onClick(View v) { if (save()) testPrinter(); }
         });
         test = text("");
         button("Start bridge", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (!save()) return;
-                prefs.put("on", "1");
-                startForegroundService(new Intent(MainActivity.this, BridgeService.class));
-            }
+            @Override public void onClick(View v) { if (save()) start(); }
         });
         button("Stop bridge", new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -93,6 +91,8 @@ public final class MainActivity extends Activity {
         });
         log = text("");
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        // Once set up, opening the app is enough; only Stop bridge keeps it off.
+        if (!prefs.get("on").equals("0") && prefs.token().length() > 0) start();
     }
 
     @Override protected void onResume() { super.onResume(); handler.post(refresh); }
@@ -115,16 +115,34 @@ public final class MainActivity extends Activity {
         return true;
     }
 
-    private void register() {
+    private void start() {
+        prefs.put("on", "1");
+        startForegroundService(new Intent(this, BridgeService.class));
+        if (prefs.get("askedBattery").length() == 0
+                && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
+            prefs.put("askedBattery", "1");
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        }
+    }
+
+    private void connect() {
         final String k = key.getText().toString().trim();
         key.setText("");
-        if (k.length() == 0) { toast("Saved"); return; }
+        if (k.length() == 0) {
+            if (prefs.token().length() > 0) start(); else toast("Enter the registration key");
+            return;
+        }
         new Thread() {
             @Override public void run() {
                 try {
-                    JSONObject r = new Api(prefs.url(), k).post("/register", new JSONObject().put("name", Build.MODEL));
-                    prefs.setToken(r.getString("deviceToken"));
+                    prefs.setSecret("regkey", k);
+                    new Link(prefs.url(), prefs).register();
+                    Status.keyRejected = false;
                     toast("Registered");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { start(); }
+                    });
                 } catch (Exception e) {
                     toast("Registration failed: " + e.getMessage());
                 }

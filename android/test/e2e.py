@@ -127,6 +127,22 @@ try:
     wait(lambda: printed() > before); time.sleep(1.5); stop(t); t = harness(); r = final(j)
     check("app restart mid-print -> real result, no second copy", r["status"] == "completed" and printed() == before + 1, (r["status"], printed() - before))
 
+    # the server stops accepting the token (key rotated, or an older server restarted)
+    stop(t); store = open(W + "/tablet/store").read()
+    open(W + "/tablet/store", "w").write("\n".join("token=stale.bad.token" if l.startswith("token=") else l for l in store.split("\n")))
+    before = open(W + "/tablet.log").read().count("REGISTERED"); t = harness()
+    ok = wait(lambda: open(W + "/tablet.log").read().count("REGISTERED") > before, 30)
+    j = submit().json()["job"]["id"]; r = final(j)
+    check("rejected token -> tablet registers again by itself and prints", bool(ok) and r["status"] == "completed", r["status"])
+
+    # idle tablet: long polling, so very few requests, yet a job starts at once
+    time.sleep(2); n = open(W + "/tablet.log").read().count("POLL"); time.sleep(30)
+    n = open(W + "/tablet.log").read().count("POLL") - n
+    check("idle for 30 s -> at most 2 job polls", n <= 2, n)
+    began = time.time(); j = submit().json()["job"]["id"]
+    wait(lambda: status(j)["status"] != "queued", 20); delay = time.time() - began
+    check("waiting tablet picks up a new job within 5 s", delay < 5, round(delay, 1)); final(j)
+
     stop(p)
     wait(lambda: "Cannot connect" in requests.get(API + "/available-devices").json()["devices"][0]["printer"]["detail"], 20)
     d = requests.get(API + "/available-devices").json()["devices"][0]

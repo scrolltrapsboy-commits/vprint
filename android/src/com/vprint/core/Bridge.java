@@ -39,6 +39,9 @@ public final class Bridge {
     private final Running run;
     private final Map<String, Integer> downloadFailures = new HashMap<String, Integer>();
     long pollMillis = 3000;
+    /** Set by poll() when the caller should pause before polling again. */
+    private boolean backOff;
+    public boolean backOff() { return backOff; }
     long printTimeoutMillis = 15 * 60 * 1000;
 
     public Bridge(Api api, Ipp ipp, Store store, Raster.Renderer renderer, File dir, Listener listener, Running run) {
@@ -48,23 +51,33 @@ public final class Bridge {
 
     /** One polling cycle. Returns a status line for the screen. */
     public String poll() throws IOException, InterruptedException {
+        backOff = false;
+        long asked = 0;
         resume();
         flush();
-        Printer printer = Printer.check(ipp);
-        if (!printer.ready) return "Printer unavailable: " + printer.detail;
         try {
-            JSONArray jobs = api.get("/jobs").getJSONArray("jobs");
+            asked = System.currentTimeMillis();
+            JSONArray jobs = api.get("/jobs?wait=25").getJSONArray("jobs");
             for (int i = 0; i < jobs.length(); i++) {
                 JSONObject job = jobs.getJSONObject(i);
                 if (record(job.getString("id")) != null) continue; // already handled
+                // Check before downloading: a queued job waits while the printer is off.
+                Printer printer = Printer.check(ipp);
+                if (!printer.ready) {
+                    backOff = true;
+                    return "Printer unavailable: " + printer.detail;
+                }
                 String result = process(job);
+                backOff = record(job.getString("id")) == null; // still queued: do not spin
                 flush();
                 return result;
             }
         } catch (JSONException e) {
             throw new IOException("Unexpected reply from the server: " + e.getMessage());
         }
-        return "Connected. " + printer.detail;
+        // An older server answers at once instead of holding the request.
+        backOff = System.currentTimeMillis() - asked < 5000;
+        return "Connected";
     }
 
     private JSONObject record(String id) {

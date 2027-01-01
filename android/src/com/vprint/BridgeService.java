@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -13,9 +15,8 @@ import android.os.PowerManager;
 import com.vprint.core.Api;
 import com.vprint.core.Bridge;
 import com.vprint.core.Ipp;
+import com.vprint.core.Link;
 import com.vprint.core.Printer;
-import java.util.Date;
-import org.json.JSONObject;
 
 /** Foreground service with separate heartbeat and print threads, so printing never looks like going offline. */
 public final class BridgeService extends Service {
@@ -26,6 +27,7 @@ public final class BridgeService extends Service {
     private Prefs prefs;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
+    private ConnectivityManager.NetworkCallback network;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -40,9 +42,17 @@ public final class BridgeService extends Service {
             started = true;
             wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vp:bridge");
             wake.acquire();
+            // The Wi-Fi radio stays in power saving except while a job is printing.
             wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
                     .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "vp:wifi");
-            wifi.acquire();
+            wifi.setReferenceCounted(false);
+            network = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) {
+                    synchronized (kick) { kick.notifyAll(); }
+                }
+            };
+            getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
+            Status.serverOk = Status.printerOk = System.currentTimeMillis();
             final int mine = ++generation;
             new Thread("heartbeat") {
                 @Override public void run() { heartbeat(mine); }
@@ -57,9 +67,17 @@ public final class BridgeService extends Service {
     @Override
     public void onDestroy() {
         generation++;
+        synchronized (kick) { kick.notifyAll(); }
+        if (network != null) getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
+        network = null;
         if (wake != null && wake.isHeld()) wake.release();
         if (wifi != null && wifi.isHeld()) wifi.release();
         super.onDestroy();
+    }
+
+    private void fastWifi(boolean on) {
+        if (on && !wifi.isHeld()) wifi.acquire();
+        else if (!on && wifi.isHeld()) wifi.release();
     }
 
     private boolean alive(int mine) { return mine == generation && prefs.get("on").equals("1"); }
@@ -78,23 +96,50 @@ public final class BridgeService extends Service {
         }
     }
 
+    private final Object kick = new Object();
+
+    /** Every 30 s when healthy; quick retries after a dropout or when the network returns. */
     private void heartbeat(int mine) {
+        int failures = 0, printerFailures = 0;
+        long lastSearch = 0;
         while (alive(mine)) {
-            try {
-                Printer p = Printer.check(new Ipp(prefs.ip(), prefs.port()));
-                prefs.put("printer", p.detail);
-                new Api(prefs.url(), prefs.token()).post("/heartbeat",
-                        new JSONObject().put("printer", new JSONObject().put("online", p.ready).put("detail", p.detail)));
-                prefs.put("beat", new Date().toString());
-                prefs.put("server", "Connected");
-            } catch (Api.HttpError e) {
-                prefs.put("server", e.code == 401
-                        ? "Not registered: enter the registration key and tap Save and register" : e.getMessage());
-            } catch (Exception e) {
-                prefs.put("server", "Cannot reach server: " + e.getMessage());
+            Printer p = Printer.check(new Ipp(prefs.ip(), prefs.port()));
+            Status.printer = p.detail;
+            if (p.ready) {
+                Status.printerOk = System.currentTimeMillis();
+                printerFailures = 0;
+                if (p.model.length() > 0 && !p.model.equals(prefs.get("model"))) prefs.put("model", p.model);
+            } else if (++printerFailures >= 3 && p.detail.startsWith("Cannot connect")
+                    && System.currentTimeMillis() - lastSearch > 300000) {
+                lastSearch = System.currentTimeMillis();
+                Finder.find(this, prefs);
             }
-            pause(10000);
+            long wait = 30000;
+            try {
+                new Link(prefs.url(), prefs).beat(p);
+                Status.serverOk = System.currentTimeMillis();
+                Status.server = "Connected";
+                Status.keyRejected = false;
+                failures = 0;
+            } catch (Api.HttpError e) {
+                Status.keyRejected = e.code == 401;
+                Status.server = e.code == 401
+                        ? "Registration key rejected: enter it again and tap Save and connect" : e.getMessage();
+                wait = e.code == 401 ? 60000 : backoff(++failures);
+            } catch (Exception e) {
+                Status.server = "Reconnecting: " + e.getMessage();
+                wait = backoff(++failures);
+            }
+            synchronized (kick) {
+                try {
+                    kick.wait(p.ready ? wait : Math.min(wait, 15000));
+                } catch (InterruptedException ignored) { }
+            }
         }
+    }
+
+    private static long backoff(int failures) {
+        return Math.min(30000L, 2000L << Math.min(failures, 4));
     }
 
     private void work(final int mine) {
@@ -109,18 +154,22 @@ public final class BridgeService extends Service {
                         bridge = new Bridge(new Api(prefs.url(), prefs.token()), new Ipp(prefs.ip(), prefs.port()), prefs,
                                 new Documents(), getCacheDir(), new Bridge.Listener() {
                             @Override public void log(String m) { prefs.log(m); }
-                            @Override public void current(String id) { prefs.put("current", id); }
+                            @Override public void current(String id) {
+                                prefs.put("current", id);
+                                fastWifi(id.length() > 0);
+                            }
                         }, new Bridge.Running() {
                             @Override public boolean running() { return alive(mine); }
                         });
                     }
                     show(bridge.poll());
+                    if (bridge.backOff()) pause(8000);
                 } catch (InterruptedException e) {
                     return;
                 } catch (Throwable e) {
                     show("Error: " + e.getMessage());
+                    pause(8000);
                 }
-                pause(5000);
             }
         }
     }

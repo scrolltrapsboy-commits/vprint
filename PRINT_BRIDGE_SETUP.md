@@ -1,4 +1,4 @@
-# V PRINT CONNECT 0.3: setup and repair notes
+# V PRINT CONNECT 0.4: setup and repair notes
 
 ## Why jobs failed (0.2)
 1. The app defaulted to RAW TCP 9100. It sent PWG raster, never read a reply, and then
@@ -16,8 +16,8 @@ Website code in this repository also could not print: no handler read the chosen
 1. Deploy this code to Render. Keep `VPRINT_BRIDGE_REGISTRATION_KEY` set, one worker.
    The 0.2 app stops working against the new server (its token is rejected).
 2. Open `<backend>/api/print-bridge/health`; it should show `"protocol": 2`.
-3. On the tablet, uninstall V PRINT CONNECT 0.2 (0.3 is signed with a different key).
-4. Install `vprint-connect-v0.3.apk` (allow "install unknown apps" when asked).
+3. If the tablet has V PRINT CONNECT 0.2, uninstall it first (different signing key). 0.3 updates in place.
+4. Install `vprint-connect-v0.4.apk` (allow "install unknown apps" when asked).
 5. Enter the backend URL, registration key, printer IP, port **631**.
 6. Tap **Save and register**, then **Test printer**. Expect `Ready: PWG raster ...`
    or `Ready: Apple raster ...`. Anything else is the exact reason it cannot print.
@@ -43,3 +43,11 @@ Website code in this repository also could not print: no handler read the chosen
     ANDROID_JAR=.../android-34/android.jar KEYSTORE=... KEYPASS=... ./build.sh
     pytest ../render_backend/tests
 The signing key is not in the repository. Keep it safe: updates must use the same key.
+
+## New in 0.4
+
+- Enter the registration key once. It is stored encrypted and the tablet registers again by itself.
+- Long polling (the server now runs 16 threads) and a 30 s heartbeat replace the 5 s and 10 s loops.
+- Wi-Fi high-performance lock only while printing; connections are reused.
+- Starts by itself after setup; reconnects when the network returns; searches for the printer if its IP changes.
+- Amber after 45 s without contact, red after 90 s or when the key is rejected.

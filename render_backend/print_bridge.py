@@ -26,6 +26,8 @@ from werkzeug.utils import secure_filename
 
 print_bridge = Blueprint("print_bridge", __name__, url_prefix="/api/print-bridge")
 _lock = threading.RLock()
+_new_job = threading.Condition(_lock)
+MAX_WAIT_SECONDS = 25
 _devices: dict[str, dict] = {}
 _jobs: dict[str, dict] = {}
 _files = Path(os.getenv("BRIDGE_FILES_DIR", "/tmp/vprint-bridge-files"))
@@ -179,6 +181,7 @@ def _queue(upload, filename: str, suffix: str, device_id: str):
            "created_at": now, "updated_at": now, "waiting_since": now}
     with _lock:
         _jobs[job_id] = job
+        _new_job.notify_all()
         return jsonify(job=_public(job)), 201
 
 
@@ -242,9 +245,21 @@ def list_device_jobs():
     device = _device()
     if not device:
         return _unauthorised()
+    # Long poll: with ?wait=N the reply is held until a job arrives, so an idle
+    # tablet makes a couple of requests a minute and still starts at once.
+    wait = min(max(request.args.get("wait", 0, type=int), 0), MAX_WAIT_SECONDS)
+    end = time.time() + wait
+
+    def pending():
+        return [_device_job(j) for j in sorted(_jobs.values(), key=lambda x: x["created_at"])
+                if j["device_id"] == device["id"] and j["status"] == "queued"]
+
     with _lock:
-        items = [_device_job(j) for j in sorted(_jobs.values(), key=lambda x: x["created_at"])
-                 if j["device_id"] == device["id"] and j["status"] == "queued"]
+        items = pending()
+        while not items and time.time() < end:
+            _new_job.wait(end - time.time())
+            items = pending()
+        device["last_seen"] = time.time()
     return jsonify(jobs=items)
 
 

@@ -58,7 +58,8 @@ public final class Api {
     }
 
     private JSONObject json(HttpURLConnection c) throws IOException {
-        try {
+        // No disconnect(): closing the stream keeps the TLS connection for reuse,
+        // so the tablet does not repeat a handshake for every request.
             check(c);
             InputStream in = c.getInputStream();
             try {
@@ -68,9 +69,6 @@ public final class Api {
             } finally {
                 in.close();
             }
-        } finally {
-            c.disconnect();
-        }
     }
 
     public JSONObject get(String path) throws IOException {

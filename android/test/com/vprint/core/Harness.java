@@ -45,42 +45,52 @@ public final class Harness {
         };
     }
 
-    public static void main(String[] a) throws Exception {
-        final String server = a[0], key = a[1];
-        final int printerPort = Integer.parseInt(a[2]);
-        File dir = new File(a[3]); dir.mkdirs();
-        FileStore store = new FileStore(new File(dir, "store"));
-        if (store.get("token").length() == 0) {
-            JSONObject r = new Api(server, key).post("/register", new JSONObject().put("name", "harness"));
-            store.put("token", r.getString("deviceToken")); store.put("deviceId", r.getString("deviceId"));
-        }
-        final String token = store.get("token");
-        System.out.println("DEVICE " + store.get("deviceId"));
-        Thread beat = new Thread() {
-            public void run() {
-                while (true) {
-                    try {
-                        Printer p = Printer.check(new Ipp("127.0.0.1", printerPort));
-                        new Api(server, token).post("/heartbeat", new JSONObject().put("printer", new JSONObject().put("online", p.ready).put("detail", p.detail)));
-                        Thread.sleep(1000);
-                    } catch (Exception e) { try { Thread.sleep(500); } catch (InterruptedException x) { return; } }
-                }
-            }
-        };
-        beat.setDaemon(true); beat.start();
+    static Bridge bridge(String server, String token, int printerPort, FileStore store, File dir) {
         Bridge b = new Bridge(new Api(server, token), new Ipp("127.0.0.1", printerPort), store, renderer(2), dir,
                 new Bridge.Listener() {
                     public void log(String m) { System.out.println("LOG " + m); }
                     public void current(String id) { }
                 }, new Bridge.Running() { public boolean running() { return true; } });
         b.pollMillis = 300; b.printTimeoutMillis = 40000;
+        return b;
+    }
+
+    public static void main(String[] a) throws Exception {
+        final String server = a[0], key = a[1];
+        final int printerPort = Integer.parseInt(a[2]);
+        File dir = new File(a[3]); dir.mkdirs();
+        FileStore store = new FileStore(new File(dir, "store"));
+        final Link.Keys keys = new Link.Keys() {
+            public String token() { return store.get("token"); }
+            public void saveToken(String t) { store.put("token", t); System.out.println("REGISTERED"); }
+            public String registrationKey() { return key; }
+            public String deviceName() { return "harness"; }
+        };
+        if (keys.token().length() == 0) new Link(server, keys).register();
+        Thread beat = new Thread() {
+            public void run() {
+                while (true) {
+                    try {
+                        new Link(server, keys).beat(Printer.check(new Ipp("127.0.0.1", printerPort)));
+                        Thread.sleep(1000);
+                    } catch (Exception e) { try { Thread.sleep(500); } catch (InterruptedException x) { return; } }
+                }
+            }
+        };
+        beat.setDaemon(true); beat.start();
+        Bridge b = null;
+        String built = "";
         String last = "";
         while (true) {
             String s;
-            try { s = b.poll(); } catch (Exception e) { s = "Error: " + e.getMessage(); }
+            if (!keys.token().equals(built)) {
+                built = keys.token();
+                b = bridge(server, built, printerPort, store, dir);
+            }
+            try { s = b.poll(); System.out.println("POLL"); } catch (Exception e) { s = "Error: " + e.getMessage(); }
             if (!s.equals(last)) System.out.println("STATE " + s);
             last = s;
-            Thread.sleep(500);
+            if (b.backOff()) Thread.sleep(500);
         }
     }
 }
